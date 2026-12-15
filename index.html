@@ -190,8 +190,8 @@ button{cursor:pointer;border:0}
     <div class="card">
       <div class="h3">➕ ENROL NEW PRODUCT</div>
       <div class="fg"><label>BRAND</label><input type="text" id="nb" list="brandlist" placeholder="Pick or type, e.g. HEALTH AID" autocomplete="off"><datalist id="brandlist"></datalist></div>
-      <div class="fg"><label>PRODUCT NAME <span id="ncode" class="mut"></span></label><input type="text" id="nn" placeholder="e.g. MAGNESIUM BISGLYCINATE 375MG 60S" autocomplete="off"></div>
-      <div class="row2"><div class="fg"><label>PRICE (AED)</label><input type="number" id="np" inputmode="decimal" step="0.5" min="0"></div><div class="fg" style="display:flex;align-items:flex-end"><label class="chk" style="padding-bottom:.9rem"><input type="checkbox" id="npr"> PROMO ITEM</label></div></div>
+      <div class="fg"><label>PRODUCT NAME <span id="ncode" class="mut"></span></label><input type="text" id="nn" list="namelist" placeholder="Product name" autocomplete="off"><datalist id="namelist"></datalist></div>
+      <div class="row2"><div class="fg"><label>PRICE (AED)</label><input type="number" id="np" inputmode="decimal" step="0.5" min="0" placeholder="Price"></div><div class="fg" style="display:flex;align-items:flex-end"><label class="chk" style="padding-bottom:.9rem"><input type="checkbox" id="npr"> PROMO ITEM</label></div></div>
       <button class="btn bp blk" data-a="addprod">SAVE & ADD ANOTHER</button>
       <details style="margin-top:.8rem"><summary class="h3" style="cursor:pointer">PASTE MANY AT ONCE</summary>
         <div class="mut" style="margin:.3rem 0">One per line: BRAND | NAME | PRICE (or paste rows from a spreadsheet)</div>
@@ -205,10 +205,11 @@ button{cursor:pointer;border:0}
       <div class="srow" style="border:0"><label class="chk">KEEP DATA (MONTHS)</label><input type="number" id="mo" class="pr" min="1" max="60"></div>
       <div class="srow" style="border:0"><label class="chk">REP WHATSAPP NO.</label><input type="text" id="rep" inputmode="tel" class="nm" placeholder="9715XXXXXXXX"></div>
     </div>
-    <div class="card"><div class="h3">☁️ CLOUD SYNC (OPTIONAL)</div>
-      <div class="fg"><label>FIREBASE CONFIG (JSON)</label><textarea id="fbc" rows="3" style="font-size:12px;font-family:ui-monospace,monospace"></textarea></div>
-      <div class="fg"><label>LEDGER DOC ID</label><input type="text" id="fbd" value="vysakh-main"></div>
-      <button class="btn bp blk" data-a="fbconn">🔌 CONNECT</button><div class="mut" id="fbs" style="margin-top:.4rem;text-align:center">LOCAL ONLY</div></div>
+    <div class="card"><div class="h3">☁️ SYNC ACROSS ALL DEVICES</div>
+      <div class="fg"><label>FIREBASE CONFIG — or a SETUP CODE copied from your other device</label><textarea id="fbc" rows="4" style="font-size:12px;font-family:ui-monospace,monospace" placeholder="Paste here"></textarea></div>
+      <div class="fg"><label>SYNC KEY (acts like a password — use the same on every device)</label><input type="text" id="fbd" autocomplete="off"></div>
+      <div class="row2"><button class="btn bp" data-a="fbconn">🔌 CONNECT</button><button class="btn bo" data-a="fbcopy">📋 COPY SETUP CODE</button></div>
+      <div class="mut" id="fbs" style="margin-top:.5rem;text-align:center">LOCAL ONLY — NOT SYNCED</div></div>
     <div class="card"><div class="h3">💾 BACKUP</div>
       <button class="btn bo blk" data-a="bk">⬇️ DOWNLOAD BACKUP (JSON)</button>
       <button class="btn bo blk" data-a="rs" style="margin-top:.5rem">⬆️ RESTORE BACKUP</button>
@@ -302,11 +303,23 @@ function load(){
 }
 function prune(){var c=new Date();c.setMonth(c.getMonth()-months);var ck=key(c),ch=false;Object.keys(D).forEach(function(k){if(k<ck){delete D[k];ch=true}});if(ch)save()}
 function payload(){return{products:P,salesByDate:D,lastSent:lastSent,globalCommission:comm,months:months,rep:rep,codes:codes,rev:rev}}
-var cloudT=null;
+var cloudT=null,lastMeta='',pushedMeta='',pushed={};
+function metaSig(){return JSON.stringify([P,codes,comm,months,rep])}
+function sig(o){return JSON.stringify([o.entries,o.reportSent,o.paymentReceived,o.store||''])}
+function clean(o){return JSON.parse(JSON.stringify(o))}
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(payload()))}catch(e){toast('STORAGE FULL — DOWNLOAD A BACKUP')}}
 function save(){
-  rev=Date.now();
-  try{localStorage.setItem(KEY,JSON.stringify(payload()))}catch(e){toast('STORAGE FULL — DOWNLOAD A BACKUP')}
-  if(fb.on){clearTimeout(cloudT);dot('syncing');cloudT=setTimeout(function(){fb.mod.setDoc(fb.ref,payload(),{merge:true}).then(function(){dot('synced')}).catch(function(){dot('off')})},400)}
+  var ms=metaSig();if(ms!==lastMeta){lastMeta=ms;rev=Date.now()}
+  persist();
+  if(fb.on&&fb.ready){clearTimeout(cloudT);dot('syncing');cloudT=setTimeout(push,400)}
+}
+function push(){
+  if(!fb.on||!fb.ready)return;var F=fb.mod,jobs=[];
+  Object.keys(D).forEach(function(k){var s=sig(D[k]);if(pushed[k]!==s){D[k].updatedAt=Date.now();pushed[k]=s;jobs.push(F.setDoc(F.doc(fb.col,k),clean(D[k])))}});
+  Object.keys(pushed).forEach(function(k){if(!D[k]){delete pushed[k];jobs.push(F.deleteDoc(F.doc(fb.col,k)))}});
+  var ms=metaSig();if(ms!==pushedMeta){pushedMeta=ms;jobs.push(F.setDoc(fb.ref,clean({products:P,codes:codes,globalCommission:comm,months:months,rep:rep,rev:rev})))}
+  if(!jobs.length){dot('synced');return}
+  Promise.all(jobs).then(function(){dot('synced');persist()}).catch(function(e){dot('off');fbMsg('SYNC ERROR — '+e.message)})
 }
 function dayObj(k,mk){if(!D[k]&&mk)D[k]={entries:[],reportSent:false,paymentReceived:false,store:'',updatedAt:Date.now()};return D[k]}
 function ents(k){return D[k]?D[k].entries:[]}
@@ -434,13 +447,20 @@ function renderSettings(){
     h+='<div class="bhead"><span class="bc" style="--h:'+hue(b)+'">'+esc(code(b))+'</span><span style="flex:1">'+esc(b)+'</span><span class="mut">CODE</span><input type="text" maxlength="3" value="'+esc(code(b))+'" data-f="bcode" data-b="'+esc(b)+'"></div>';
     l.forEach(function(p){h+='<div class="srow"><input type="text" class="nm" value="'+esc(p.name)+'" data-f="pname" data-id="'+p.id+'"><input type="number" class="pr" inputmode="decimal" value="'+p.price+'" step="0.5" min="0" data-f="pprice" data-id="'+p.id+'"><label class="chk"><input type="checkbox" '+(p.promo?'checked':'')+' data-f="ppromo" data-id="'+p.id+'">PROMO</label><button class="btn bd sm" data-a="pdel" data-id="'+p.id+'">✕</button></div>'})});
   $('slist').innerHTML=h||'<div class="empty">NO PRODUCTS.</div>';$('pcount').textContent=P.length+' ITEMS';
-  $('gc').value=comm;$('mo').value=months;$('rep').value=rep
+  $('gc').value=comm;$('mo').value=months;$('rep').value=rep;hints()
 }
 function addProd(){
   var b=($('nb').value.trim()||'GENERAL').toUpperCase(),n=$('nn').value.trim().toUpperCase(),pr=parseFloat($('np').value);
   if(!n){toast('ENTER PRODUCT NAME');$('nn').focus();return}if(isNaN(pr)||pr<0){toast('ENTER A VALID PRICE');$('np').focus();return}
   if(P.some(function(p){return p.brand===b&&pname(p.name,b)===pname(n,b)&&p.price===pr})){toast('ALREADY IN CATALOGUE');return}
   P.push({id:uid(),brand:b,name:n,price:pr,promo:$('npr').checked});save();$('nn').value='';$('np').value='';$('npr').checked=false;renderSettings();renderChips();toast('ADDED '+lbl(n,b));$('nn').focus()
+}
+function hints(){
+  var b=$('nb').value.trim().toUpperCase(),n=$('nn').value.trim().toUpperCase(),l=b?P.filter(function(p){return p.brand===b}):P;
+  $('namelist').innerHTML=l.map(function(p){return '<option value="'+esc(pname(p.name,p.brand))+'">'}).join('');
+  var f=l[0];$('nn').placeholder=f?'e.g. '+pname(f.name,f.brand):'Product name';$('np').placeholder=f?'e.g. '+m2(f.price):'Price';
+  var m=n&&l.filter(function(p){return pname(p.name,p.brand)===pname(n,p.brand)})[0];
+  $('ncode').textContent=m?'· ALREADY IN CATALOGUE: AED '+m2(m.price):(b&&n?'→ shows as '+lbl(n,b):'')
 }
 function bulkAdd(){
   var n=0;$('bulk').value.split(/\r?\n/).forEach(function(l){l=l.trim();if(!l)return;var b='GENERAL',nm,pr,pt=null;
@@ -506,22 +526,59 @@ function doImport(){
   o.updatedAt=Date.now();save();$('isheet').classList.remove('on');$('it').value='';render();toast('IMPORTED '+n+' ITEMS')
 }
 
-/* ---- cloud (optional, guarded) ---- */
-var fb={on:false,mod:null,ref:null,unsub:null};
+/* ---- cloud sync: one small doc per day + one settings doc (Firebase Firestore) ---- */
+var fb={on:false,ready:false,mod:null,ref:null,col:null,un1:null,un2:null};
 function dot(s){$('sdot').className='dot '+s}
 function fbMsg(m){$('fbs').textContent=m}
-async function fbConnect(cfg){
+function parseCfg(t){
+  try{var o=JSON.parse(t);if(o&&o.apiKey)return o}catch(e){}
+  var o2={},re=/(\w+)\s*:\s*["']([^"']*)["']/g,m;while((m=re.exec(t)))o2[m[1]]=m[2];
+  return o2.apiKey?o2:null
+}
+function fbSetup(){
+  var t=$('fbc').value.trim(),cfg=null,id=$('fbd').value.trim();
+  if(t.indexOf('apiKey')>-1)cfg=parseCfg(t);
+  else{try{var o=JSON.parse(atob(t));cfg=o.cfg;id=o.id}catch(e){}}
+  if(!cfg||!cfg.apiKey){toast('PASTE THE FIREBASE CONFIG OR A SETUP CODE');return}
+  if(!id||id.length<12){toast('SYNC KEY MUST BE 12+ CHARACTERS');return}
+  try{localStorage.setItem(FBC,JSON.stringify(cfg));localStorage.setItem(FBD,id)}catch(e){}
+  $('fbd').value=id;$('fbc').value=JSON.stringify(cfg);fbConnect(cfg,id)
+}
+function fbCopy(){
+  try{var c=JSON.parse(localStorage.getItem(FBC)),id=localStorage.getItem(FBD);if(!c||!id)throw 0;var code=btoa(JSON.stringify({cfg:c,id:id}));
+    navigator.clipboard.writeText(code).then(function(){toast('SETUP CODE COPIED — PASTE IT ON YOUR OTHER DEVICE')},function(){$('fbc').value=code;toast('COPY THE CODE FROM THE BOX')})}
+  catch(e){toast('CONNECT FIRST')}
+}
+async function fbConnect(cfg,id){
   try{
     var r=await Promise.all([import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js')]),A=r[0],F=r[1],app;
     try{app=A.getApp()}catch(e){app=A.initializeApp(cfg)}
-    var id=$('fbd').value.trim()||'vysakh-main';localStorage.setItem(FBD,id);
-    fb.mod=F;fb.ref=F.doc(F.getFirestore(app),'ledgers',id);if(fb.unsub)fb.unsub();dot('syncing');
-    fb.unsub=F.onSnapshot(fb.ref,function(sn){
+    if(fb.un1){fb.un1();fb.un2()}
+    var db=F.getFirestore(app);fb.mod=F;fb.ref=F.doc(db,'ledgers',id);fb.col=F.collection(db,'ledgers',id,'days');fb.ready=false;fb.on=true;pushed={};pushedMeta='';
+    var pending=2;dot('syncing');fbMsg('CONNECTING…');
+    function ready(){if(--pending===0){fb.ready=true;fbMsg('CONNECTED · SYNC ACTIVE');push()}}
+    var fm=true,fd=true;
+    function err(e){dot('off');fbMsg('SYNC ERROR — '+e.message+(/permission/i.test(e.message)?' (check Firestore rules)':''))}
+    fb.un1=F.onSnapshot(fb.ref,function(sn){
       if(sn.metadata.hasPendingWrites)return;
-      if(sn.exists()){var d=sn.data();if((d.rev||0)>rev){P=d.products||P;D=d.salesByDate||D;lastSent=d.lastSent||null;comm=d.globalCommission!=null?d.globalCommission:comm;codes=d.codes||codes;rev=d.rev;try{localStorage.setItem(KEY,JSON.stringify(payload()))}catch(e){}render()}}
-      else save();dot('synced')
-    },function(err){dot('off');fbMsg('OFFLINE — '+err.message)});
-    fb.on=true;fbMsg('CONNECTED: '+id);toast('CLOUD SYNC CONNECTED')
+      var d=sn.exists()?sn.data():null;
+      if(d&&(d.rev||0)>rev){P=d.products||P;codes=d.codes||codes;comm=d.globalCommission!=null?d.globalCommission:comm;months=d.months||months;rep=d.rep||'';rev=d.rev;lastMeta=pushedMeta=metaSig();persist();render()}
+      else if(fm){pushedMeta=(d&&(d.rev||0)===rev)?metaSig():''}
+      if(fm){fm=false;ready()}
+    },err);
+    fb.un2=F.onSnapshot(fb.col,function(sn){
+      var ch=false;
+      sn.docChanges().forEach(function(c){
+        if(c.doc.metadata.hasPendingWrites)return;var k=c.doc.id,rd=c.doc.data();
+        if(c.type==='removed'){if(D[k]&&pushed[k]!==undefined){delete D[k];delete pushed[k];ch=true}return}
+        if(!Array.isArray(rd.entries))return;var l=D[k];
+        if(!l||(rd.updatedAt||0)>(l.updatedAt||0)){D[k]=rd;pushed[k]=sig(rd);ch=true}
+        else if(sig(l)===sig(rd))pushed[k]=sig(l)
+      });
+      if(fd){fd=false;ready()}
+      if(ch){persist();render()}
+    },err);
+    toast('CLOUD SYNC CONNECTING…')
   }catch(e){fb.on=false;dot('off');fbMsg('FAILED — '+e.message);toast('SYNC FAILED')}
 }
 
@@ -572,7 +629,7 @@ document.addEventListener('click',function(ev){
     case 'ldel':var r1=el.closest('.lr'),k1=el.closest('.ld').dataset.d;snap();D[k1].entries=D[k1].entries.filter(function(x){return x.id!==r1.dataset.id});save();renderLedger();break;
     case 'addprod':addProd();break;case 'bulk':bulkAdd();break;
     case 'pdel':var pd=P.filter(function(x){return x.id===id})[0];if(pd&&confirm('DELETE "'+pd.name+'"? Past sales stay.')){P=P.filter(function(x){return x.id!==id});save();renderSettings()}break;
-    case 'fbconn':try{var cfg=JSON.parse($('fbc').value||'{}');if(!cfg.apiKey)throw new Error('no apiKey');localStorage.setItem(FBC,JSON.stringify(cfg));fbConnect(cfg)}catch(e){toast('INVALID FIREBASE CONFIG')}break;
+    case 'fbconn':fbSetup();break;case 'fbcopy':fbCopy();break;
     case 'bk':dl(JSON.stringify(payload(),null,2),'VYSAKH-BACKUP-'+todayK+'.json','application/json');break;
     case 'rs':$('rf').value='';$('rf').click();break;
     case 'reset':if(confirm('DELETE ALL DATA AND RESET?')&&confirm('This cannot be undone. Continue?')){localStorage.removeItem(KEY);D={};seed();lastSent=null;save();render()}break;
@@ -604,7 +661,7 @@ document.addEventListener('input',function(ev){
   if(id==='q'){q=ev.target.value;renderProducts()}
   else if(id==='lq'){lq=ev.target.value;renderLedger()}
   else if(id==='sq'){sq=ev.target.value;renderSettings();var el=$('sq');if(el){el.focus()}}
-  else if(id==='nb'||id==='nn'){$('ncode').textContent=$('nb').value.trim()?'→ shows as '+lbl($('nn').value||'NAME',$('nb').value):''}
+  else if(id==='nb'||id==='nn'){hints()}
   else if(id==='sName'||id==='sPrice'){if(sh)updCat()}
 });
 ['sheet','xsheet','isheet'].forEach(function(i){$(i).addEventListener('click',function(e){if(e.target===$(i))$(i).classList.remove('on')})});
@@ -615,7 +672,9 @@ if('serviceWorker' in navigator)window.addEventListener('load',function(){naviga
 
 /* ---- start ---- */
 todayK=tk();day=todayK;load();
-try{var c0=JSON.parse(localStorage.getItem(FBC)||'null');if(c0){$('fbc').value=JSON.stringify(c0,null,2);$('fbd').value=localStorage.getItem(FBD)||'vysakh-main';fbConnect(c0)}}catch(e){}
+lastMeta=metaSig();
+$('fbd').value=localStorage.getItem(FBD)||('k'+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
+try{var c0=JSON.parse(localStorage.getItem(FBC)||'null'),i0=localStorage.getItem(FBD);if(c0&&i0){$('fbc').value=JSON.stringify(c0,null,1);fbConnect(c0,i0)}}catch(e){}
 render();
 })();
 </script>
